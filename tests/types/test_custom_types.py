@@ -1,6 +1,7 @@
 import re
 
 import pytest
+from outlines_core import Index, Vocabulary
 from pydantic import BaseModel
 
 from outlines import types
@@ -23,6 +24,17 @@ from outlines.types.dsl import to_regex
         (types.isbn, "9780596520687", True),
         (types.isbn, "ISBN-10: 0-596-52068-9", True),
         (types.isbn, "0-596-52068-9", True),
+        (types.isbn, "0596520689", True),  # ISBN-10, unseparated
+        (types.isbn, "059652068X", True),  # X check digit
+        (types.isbn, "979-1-234-56789-6", True),  # 979 prefix
+        (types.isbn, "059652068", False),  # too short
+        (types.isbn, "05965206899", False),  # too long
+        (types.isbn, "0-596-52068-99", False),  # separated, too long
+        (types.isbn, "978-0596520687", False),  # ISBN-13 needs four separators
+        (types.isbn, "0-596-5206X-9", False),  # X away from the check digit
+        (types.isbn, "0.596.52068.9", False),  # separator must be "-" or " "
+        (types.isbn, "0-596-52068-9-", False),  # trailing separator
+        (types.isbn, "ISBN0-596-52068-9", False),  # label needs a trailing space
         (types.email, "eitan@gmail.com", True),
         (types.email, "99@yahoo.com", True),
         (types.email, "eitan@.gmail.com", False),
@@ -277,3 +289,30 @@ def test_type_enum(custom_type, test_string, should_match):
 
     does_match = test_string in custom_type.__members__
     assert does_match is should_match
+
+
+def test_isbn_builds_an_outlines_core_index():
+    """`types.isbn` must compile on the default backend, which rejects lookaround."""
+    vocabulary = Vocabulary(
+        0,
+        {
+            **{str(digit): [digit + 1] for digit in range(10)},
+            "X": [11],
+            "-": [12],
+            " ": [13],
+        },
+    )
+
+    index = Index(to_regex(types.isbn), vocabulary)
+
+    # -- an ISBN opens on a digit, never on a check digit, separator or label --
+    allowed = set(index.get_allowed_tokens(index.get_initial_state()))
+    assert {digit + 1 for digit in range(10)} <= allowed
+    assert allowed.isdisjoint({11, 12, 13})
+
+
+def test_isbn_composes_with_other_terms():
+    """`types.isbn` carries no anchor, so it can be part of a larger term."""
+    assert types.isbn.matches("0-596-52068-9") is True
+    assert (types.isbn + "!").matches("0-596-52068-9!") is True
+    assert (types.isbn + "!").matches("0-596-52068-9") is False

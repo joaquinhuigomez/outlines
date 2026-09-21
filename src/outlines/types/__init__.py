@@ -249,12 +249,63 @@ email = Regex(
     r"""(?:[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*|"(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21\x23-\x5b\x5d-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])*")@(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|\[(?:(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9]))\.){3}(?:(2(5[0-5]|[0-4][0-9])|1[0-9][0-9]|[1-9]?[0-9])|[a-z0-9-]*[a-z0-9]:(?:[\x01-\x08\x0b\x0c\x0e-\x1f\x21-\x5a\x53-\x7f]|\\[\x01-\x09\x0b\x0c\x0e-\x7f])+)\])"""
 )
 
+
+def _isbn_groups(total: int, first_min: int, first_max: int) -> str:
+    """Alternate over the ways to split `total` digits into three groups.
+
+    The groups are joined by a single separator, as `596-52068-9` joins three
+    of them. Every group holds at least one digit.
+
+    Parameters
+    ----------
+    total
+        The number of digits to distribute over the three groups.
+    first_min
+        The smallest number of digits the first group may hold.
+    first_max
+        The largest number of digits the first group may hold.
+
+    Returns
+    -------
+    str
+        The alternation, without a surrounding group.
+
+    """
+    return "|".join(
+        f"[0-9]{{{first}}}[- ][0-9]{{{second}}}[- ][0-9]{{{total - first - second}}}"
+        for first in range(first_min, min(first_max, total - 2) + 1)
+        for second in range(1, total - first)
+    )
+
+
 # Matches any ISBN number. Note that this is not completely correct as not all
 # 10 or 13 digits numbers are valid ISBNs. See https://en.wikipedia.org/wiki/ISBN
-# Taken from O'Reilly's Regular Expression Cookbook:
+# Adapted from O'Reilly's Regular Expression Cookbook:
 # https://www.oreilly.com/library/view/regular-expressions-cookbook/9781449327453/ch04s13.html
+# The cookbook writes the length rule as a lookahead over `$`-anchored
+# alternatives, which suits `re.search` over a line but not this DSL: the
+# default `outlines_core` backend cannot compile lookaround, and the anchors
+# stop the type from being used as part of a larger term. The digit-group
+# layouts that lookahead admitted are therefore spelled out directly. The
+# accepted set is unchanged.
 #
 # TODO: The check digit can only be computed by calling a function to compute it dynamically
 isbn = Regex(
-    r"(?:ISBN(?:-1[03])?:? )?(?=[0-9X]{10}$|(?=(?:[0-9]+[- ]){3})[- 0-9X]{13}$|97[89][0-9]{10}$|(?=(?:[0-9]+[- ]){4})[- 0-9]{17}$)(?:97[89][- ]?)?[0-9]{1,5}[- ]?[0-9]+[- ]?[0-9]+[- ]?[0-9X]"
+    r"(?:ISBN(?:-1[03])?:? )?"  # optional ISBN, ISBN-10 or ISBN-13 label
+    r"(?:"
+    r"[0-9]{9}[0-9X]"  # ISBN-10, unseparated
+    rf"|(?:{_isbn_groups(9, 1, 5)})[- ][0-9X]"  # ISBN-10, three separators
+    # ISBN-10 whose first group holds the six or seven digits that the
+    # cookbook pattern could only reach through its 978/979 branch
+    rf"|97[89](?:{_isbn_groups(6, 3, 4)})[- ][0-9X]"
+    r"|97[89][0-9]{10}"  # ISBN-13, unseparated
+    r"|97[89][- ](?:"
+    rf"(?:{_isbn_groups(9, 1, 5)})[- ][0-9]"  # ISBN-13, four separators
+    # an ISBN-10 that opens with 978/979 and holds its check digit in the
+    # last group rather than alone
+    rf"|(?:{_isbn_groups(6, 1, 6)})[0-9X]"
+    # nine digits over five groups, which the 13-character gate also let in
+    rf"|(?:{_isbn_groups(5, 1, 5)})[- ][0-9X]"
+    r")"
+    r")"
 )
